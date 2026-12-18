@@ -118,10 +118,13 @@ pixi run prepare-stems            # --splits splits.csv to fix the train/val/tes
 pixi run separate --ckpt deformer_m.pt song.wav -o separated/
 ```
 
+The CLI uses the best available device: CUDA, else Apple MPS, else CPU. Pass `--device mps`
+(or `cuda` / `cpu`) to override it.
+
 ```python
 from deformer import Separator, load_model, read_audio, write_audio
 
-separator = Separator(load_model("deformer_m.pt", device="cuda"))
+separator = Separator(load_model("deformer_m.pt", device="auto"))   # CUDA > MPS > CPU
 wav, sr = read_audio("song.wav")
 for name, stem in separator.separate(wav, sr).items():
     write_audio(f"separated/{name}.wav", stem, sr)

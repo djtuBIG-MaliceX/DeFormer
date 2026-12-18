@@ -17,6 +17,7 @@ from pathlib import Path
 import torch
 
 from deformer.config import load_env, resolve_eval_set
+from deformer.device import resolve_device
 from deformer.evaluate import evaluate, write_results
 from deformer.model import DeFormer, DeFormerConfig
 
@@ -37,9 +38,10 @@ def main() -> None:
     p.add_argument("--output", required=True)
     p.add_argument("--workers", type=int, default=32, help="CPU processes for cSDR")
     p.add_argument("--limit", type=int, default=None, help="score only the first N windows")
+    p.add_argument("--device", default="auto", help="cuda, mps, cpu or auto (default: best available)")
     args = p.parse_args()
     eval_set, root = resolve_eval_set(load_env(), args.set)
-    model = load_any(args.checkpoint, "cuda" if torch.cuda.is_available() else "cpu")
+    model = load_any(args.checkpoint, resolve_device(args.device))
     results = evaluate(model, eval_set, root, args.workers, limit=args.limit)
     write_results(results | {"checkpoint": str(Path(args.checkpoint).resolve()), "set": str(eval_set)}, args.output)
     print({k: round(v, 2) for k, v in results["summary"].items()})

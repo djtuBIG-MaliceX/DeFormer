@@ -20,6 +20,31 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+# Cap on the fp32 attention-score block (bytes) when tiling attention on MPS, whose
+# SDPA fallback materialises the full query x key matrix instead of using a fused kernel.
+MPS_ATTN_SCORE_BYTES = 64 * 1024 ** 2
+
+
+def _attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+    """Scaled dot-product attention; on MPS, tile over batch so score blocks stay small.
+
+    Tiling over the (contiguous) batch axis avoids both the full score matrix of the SDPA math
+    fallback and the allocator pressure of non-contiguous query slices.
+    """
+    if q.device.type != "mps":
+        return F.scaled_dot_product_attention(q, k, v)
+    B, H, L, D = q.shape
+    scale = D ** -0.5
+    row_bytes = H * L * L * 4                                    # fp32 softmax scores per batch row
+    step = max(1, MPS_ATTN_SCORE_BYTES // row_bytes)
+    outs = []
+    for i in range(0, B, step):
+        qi, ki, vi = q[i:i + step], k[i:i + step], v[i:i + step]
+        scores = torch.matmul(qi, ki.transpose(-2, -1)) * scale
+        probs = torch.softmax(scores.float(), dim=-1).to(qi.dtype)
+        outs.append(torch.matmul(probs, vi))
+    return outs[0] if len(outs) == 1 else torch.cat(outs, dim=0)
+
 
 def stream_position_ids(n_streams: int, n_tokens: int) -> torch.Tensor:
     """FIS-RoPE ids for `n_streams` concatenated streams of `n_tokens` tokens.
@@ -120,7 +145,7 @@ class JointAttention(nn.Module):
         cos, sin = self.rope(ids)
         q = self.rope.rotate(self.q_norm(q), cos, sin)
         k = self.rope.rotate(self.k_norm(k), cos, sin)
-        o = F.scaled_dot_product_attention(q, k, v)            # [B, H, L, head_dim]
+        o = _attention(q, k, v)                                # [B, H, L, head_dim]
         return self.out(o.transpose(1, 2).reshape(B, L, C))
 
 

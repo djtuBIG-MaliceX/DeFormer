@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from .device import release_cache, resolve_device
 from .model import DeFormer, DeFormerConfig
 
 CHECKPOINT_FORMAT_VERSION = 1
@@ -53,7 +54,7 @@ def export_checkpoint(model: DeFormer, path: tp.Union[str, Path], dtype: torch.d
 
 
 def load_model(checkpoint: tp.Union[str, Path], device: tp.Union[str, torch.device] = "cpu") -> DeFormer:
-    """Build a DeFormer from a release checkpoint (local path or http(s) URL)."""
+    """Build a DeFormer from a release checkpoint (local path or http(s) URL); `device="auto"` picks the best available."""
     checkpoint = str(checkpoint)
     if checkpoint.startswith(("http://", "https://")):
         state = torch.hub.load_state_dict_from_url(checkpoint, map_location="cpu", weights_only=True)
@@ -63,7 +64,7 @@ def load_model(checkpoint: tp.Union[str, Path], device: tp.Union[str, torch.devi
         raise ValueError("checkpoint is newer than this package; upgrade `deformer`")
     model = DeFormer(DeFormerConfig(**state["config"]))
     model.load_state_dict({k: v.float() for k, v in state["model"].items()})
-    return model.eval().to(device)
+    return model.eval().to(resolve_device(device))
 
 
 class Separator:
@@ -114,6 +115,7 @@ class Separator:
             batch = starts[i:i + self.batch_size]
             chunks = torch.stack([wav[:, s:s + seg] for s in batch]).to(self.device)  # [b, C, seg]
             out = self.model(chunks).float().cpu()                               # [b, K, C, seg]
+            release_cache(self.device)            # return the window's cached intermediates to the OS
             for s, stems in zip(batch, out):
                 acc[..., s:s + seg] += stems * weight
                 norm[s:s + seg] += weight

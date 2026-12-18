@@ -22,6 +22,7 @@ import torch
 from torch import nn
 from torch.utils.checkpoint import checkpoint
 
+from ..device import release_cache
 from .layers import ResidualAttention, ResidualMLP
 from .sparse import BandSpec, BandSplitUp
 
@@ -54,9 +55,17 @@ class JointFusionLayer(nn.Module):
     def _fuse(self, x: torch.Tensor, skip: torch.Tensor) -> torch.Tensor:
         B, C, Fr, T = x.shape
         h = torch.stack([x, skip], dim=1).permute(0, 3, 1, 4, 2).reshape(B * Fr, 2 * T, C)
-        h = self.mlp(self.attn(h))                                       # [B*Fr, 2T, C]
+        h = self.attn(h)
+        if not torch.is_grad_enabled():
+            release_cache(h.device)
+        h = self.mlp(h)                                                  # [B*Fr, 2T, C]
+        if not torch.is_grad_enabled():
+            release_cache(h.device)
         h = h.view(B * Fr, 2, T, C).permute(0, 2, 1, 3).reshape(B * Fr, T, 2 * C)
-        return self.proj(h).view(B, Fr, T, C).permute(0, 3, 1, 2)
+        out = self.proj(h)
+        if not torch.is_grad_enabled():
+            release_cache(out.device)
+        return out.view(B, Fr, T, C).permute(0, 3, 1, 2)
 
 
 class AxialJointBlock(nn.Module):
@@ -72,10 +81,17 @@ class AxialJointBlock(nn.Module):
         """x [B, K, Fr, T, C] -> same shape."""
         B, K, Fr, T, C = x.shape
         h = self.time_attn(x.permute(0, 2, 1, 3, 4).reshape(B * Fr, K * T, C))
+        if not torch.is_grad_enabled():
+            release_cache(h.device)
         x = h.view(B, Fr, K, T, C).permute(0, 2, 1, 3, 4)
         h = self.freq_attn(x.permute(0, 3, 1, 2, 4).reshape(B * T, K * Fr, C))
+        if not torch.is_grad_enabled():
+            release_cache(h.device)
         x = h.view(B, T, K, Fr, C).permute(0, 2, 3, 1, 4)
-        return self.mlp(x)
+        out = self.mlp(x)
+        if not torch.is_grad_enabled():
+            release_cache(out.device)
+        return out
 
 
 class DeMixBottleneck(nn.Module):
@@ -139,10 +155,12 @@ class PerSlotReadout(nn.Module):
             for param in self.slots.parameters():
                 param.mul_(1 / math.sqrt(n_slots))
 
-    def forward(self, x: torch.Tensor, sizes: list, sizes_out: list) -> torch.Tensor:
-        """x [B*K, Cin, Fr', T] -> [B*K, Cout, Fr, T]."""
-        xs = x.view(-1, len(self.slots), *x.shape[1:])
-        out = [up(xs[:, k], sizes, sizes_out) for k, up in enumerate(self.slots)]
+    def forward(self, x: torch.Tensor, sizes: list, sizes_out: list,
+                start: int = 0, count: tp.Optional[int] = None) -> torch.Tensor:
+        """x [B*count, Cin, Fr', T] -> [B*count, Cout, Fr, T], using slots `start` .. `start+count-1`."""
+        count = len(self.slots) if count is None else count
+        xs = x.view(-1, count, *x.shape[1:])
+        out = [self.slots[start + k](xs[:, k], sizes, sizes_out) for k in range(count)]
         return torch.stack(out, dim=1).flatten(0, 1)
 
     def forward_summed(self, x: torch.Tensor, sizes: list, sizes_out: list) -> torch.Tensor:

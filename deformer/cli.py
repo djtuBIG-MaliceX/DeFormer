@@ -14,8 +14,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import torch
-
+from .device import resolve_device
 from .inference import Separator, load_model, read_audio, write_audio
 
 
@@ -28,7 +27,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--stems", default=None, help="comma-separated subset of slots to write")
     p.add_argument("--overlap", type=float, default=0.5, help="window overlap fraction in [0, 1)")
     p.add_argument("--batch-size", type=int, default=1, help="windows per forward pass (memory grows ~linearly)")
-    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--device", default="auto", help="cuda, mps, cpu or auto (default: best available)")
     p.add_argument("--format", default="wav", choices=["wav", "flac"], help="output container")
     return p.parse_args(argv)
 
@@ -36,7 +35,7 @@ def parse_args(argv=None) -> argparse.Namespace:
 def main(argv=None) -> None:
     """Load the model once and separate every input file."""
     args = parse_args(argv)
-    separator = Separator(load_model(args.ckpt, args.device), args.overlap, args.batch_size)
+    separator = Separator(load_model(args.ckpt, resolve_device(args.device)), args.overlap, args.batch_size)
     stems = args.stems.split(",") if args.stems else None
     subtype = "FLOAT" if args.format == "wav" else "PCM_24"
     for path in args.inputs:

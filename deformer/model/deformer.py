@@ -26,6 +26,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from ..device import release_cache
 from .blocks import DeMixBottleneck, JointFusionLayer, PerSlotReadout
 from .sparse import BandSpec, BandSplitDown, BandSplitUp, band_sizes, downsampled_size
 
@@ -133,10 +134,14 @@ class DeFormer(nn.Module):
                           window=self._window(spec), normalized=True)
         return wav.view(n_rows, -1, self.cfg.audio_channels, wav.shape[-1])
 
-    # ------------------------------------------------------------------ body (bf16 on GPU)
+    # ------------------------------------------------------------------ body (reduced precision on accelerators)
     def _body_autocast(self, x: torch.Tensor):
-        """bf16 autocast for everything between the STFT and the iSTFT (GPU only)."""
-        return torch.autocast(x.device.type, dtype=torch.bfloat16, enabled=x.is_cuda)
+        """Autocast for everything between the STFT and the iSTFT (bf16 on CUDA, fp16 on MPS)."""
+        if x.device.type == "cuda":
+            return torch.autocast("cuda", dtype=torch.bfloat16)
+        if x.device.type == "mps":
+            return torch.autocast("mps", dtype=torch.float16)
+        return torch.autocast(x.device.type, enabled=False)
 
     def _encode(self, spec: torch.Tensor) -> tp.Tuple[torch.Tensor, list]:
         """spec [B, 2C, F, T] -> (latent [B, dims[-1], Fr, T], per-level (skip, band sizes after, before))."""
@@ -146,15 +151,25 @@ class DeFormer(nn.Module):
             levels.append((skip, sizes, sizes_in))
         return x, levels
 
-    def _decode(self, x: torch.Tensor, levels: list, rows_per_item: int, summed_readout: bool = False):
-        """Shared decoder. x [B*r, C, Fr, T]; each skip [B, ...] is repeated r times along the batch."""
+    def _decode(self, x: torch.Tensor, levels: list, rows_per_item: int, summed_readout: bool = False,
+                readout_start: int = 0):
+        """Shared decoder. x [B*r, C, Fr, T]; each skip [B, ...] is repeated r times along the batch.
+
+        `readout_start` selects which r per-slot readouts to apply when a decoder call covers a
+        slice of the K slots (MPS memory management).
+        """
         for fusion, upsample, (skip, sizes, sizes_in) in zip(
                 self.fusions, self.upsamplers, reversed(levels)):
             x = fusion(x, skip.repeat_interleave(rows_per_item, dim=0))
-            if summed_readout and isinstance(upsample, PerSlotReadout):
-                x = upsample.forward_summed(x, sizes, sizes_in)
+            if isinstance(upsample, PerSlotReadout):
+                if summed_readout:
+                    x = upsample.forward_summed(x, sizes, sizes_in)
+                else:
+                    x = upsample(x, sizes, sizes_in, start=readout_start, count=rows_per_item)
             else:
                 x = upsample(x, sizes, sizes_in)
+            if not torch.is_grad_enabled():
+                release_cache(x.device)
         return x                                                        # [B*r, 2C, F, T]
 
     def forward(self, mix: torch.Tensor, additivity_mask: tp.Optional[torch.Tensor] = None):
@@ -175,10 +190,21 @@ class DeFormer(nn.Module):
         spec = self._stft(F.pad(mix, (0, pad)))
         with self._body_autocast(spec):
             # Encode the mixture once, split the latent into K slot latents (De-Mix), then decode all
-            # slots with the one shared decoder: K is folded onto the batch axis.
+            # slots with the one shared decoder: K is folded onto the batch axis. On MPS inference
+            # the independent slots are decoded one at a time to bound activation and allocator size.
             latent, levels = self._encode(spec)
             slots = self.bottleneck(latent)                             # [B, K, Fr, T, C]
-            stems_spec = self._decode(slots.permute(0, 1, 4, 2, 3).flatten(0, 1), levels, self.n_slots)
+            if not torch.is_grad_enabled():
+                release_cache(spec.device)
+            if spec.device.type == "mps" and not torch.is_grad_enabled() and self.n_slots > 1:
+                groups = []
+                for start in range(self.n_slots):
+                    x = slots[:, start:start + 1].permute(0, 1, 4, 2, 3).flatten(0, 1)
+                    out = self._decode(x, levels, 1, readout_start=start)
+                    groups.append(out.view(B, 1, *out.shape[1:]))
+                stems_spec = torch.cat(groups, dim=1).flatten(0, 1)
+            else:
+                stems_spec = self._decode(slots.permute(0, 1, 4, 2, 3).flatten(0, 1), levels, self.n_slots)
         stems = self._istft(stems_spec, B)[..., :L]
         if additivity_mask is None:
             return stems

@@ -62,15 +62,17 @@ class SeparationTrainer(Trainer):
                               num_samples, augment, seed)
 
     def train_batches(self) -> tp.Iterator[dict]:
-        """Infinite stream of this process's training micro-batches on the GPU."""
+        """Infinite stream of this process's training micro-batches on the device."""
         augment = AugmentConfig(**OmegaConf.to_container(self.cfg.data.augment))
         dataset = self._dataset("train", augment, 0, self.tcfg.seed)
         start = self.step * self.grad_accum * self.tcfg.batch_size
+        # pin_memory is CUDA-only; on MPS/CPU it raises, and non_blocking has nothing to overlap.
+        pin = self.device.type == "cuda"
         loader = DataLoader(dataset, self.tcfg.batch_size, sampler=StreamSampler(start),
-                            num_workers=self.cfg.data.num_workers, pin_memory=True, persistent_workers=True,
+                            num_workers=self.cfg.data.num_workers, pin_memory=pin, persistent_workers=True,
                             prefetch_factor=4, multiprocessing_context="spawn")  # fork + OpenMP can deadlock
         for batch in loader:
-            yield {k: v.to(self.device, non_blocking=True) for k, v in batch.items()}
+            yield {k: v.to(self.device, non_blocking=pin) for k, v in batch.items()}
 
     # ------------------------------------------------------------------ steps
     def forward(self, batch: dict) -> tp.Tuple[torch.Tensor, torch.Tensor]:
@@ -104,7 +106,7 @@ class SeparationTrainer(Trainer):
         """Mean SI-SDR (dB) over present, non-silent slots of a fixed validation set.
 
         Runs without autograd: in eval mode no block is activation-checkpointed, so a forward that
-        records a graph would hold every activation and push the GPU to its memory limit."""
+        records a graph would hold every activation and push memory use to the device limit."""
         # Built once: a fixed set of validation mixtures (fixed seed, no augmentation), split
         # round-robin across processes so every process scores a different part of it.
         if not hasattr(self, "_valid_loader"):
