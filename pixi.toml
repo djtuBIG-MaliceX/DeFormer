@@ -14,9 +14,6 @@ python = "3.12.*"
 ffmpeg = "*"
 libsndfile = "*"
 
-[system-requirements]
-macos = "15.0"
-
 [pypi-dependencies]
 deformer = { path = ".", editable = true, extras = ["train", "dev"] }
 
@@ -29,6 +26,3 @@ evaluate = { cmd = "python scripts/evaluate.py", description = "score a checkpoi
 separate = { cmd = "deformer-separate", description = "separate audio files with a checkpoint" }
 test = { cmd = "pytest", description = "unit tests" }
 check-headers = { cmd = "python tools/check_headers.py", description = "check the copyright header of every source file (--fix adds it)" }
-
-[target.osx-arm64.pypi-dependencies]
-torch = ">=2.15.0"
