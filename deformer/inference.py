@@ -76,17 +76,17 @@ class Separator:
         model: a DeFormer (eval mode is set here).
         overlap: fraction of a window shared with the next one, in [0, 1).
         batch_size: windows per forward pass (memory/speed trade-off).
-        mps_inference: use the MPS inference path of `deformer.mps`.
+        mps_inference: use the MPS inference path of `deformer.mps`; None enables it on MPS models.
     """
 
     def __init__(self, model: DeFormer, overlap: float = 0.5, batch_size: int = 1,
-                 mps_inference: bool = False):
+                 mps_inference: tp.Optional[bool] = None):
         assert 0.0 <= overlap < 1.0, overlap
         self.model = model.eval()
         self.cfg = model.cfg
         self.overlap = overlap
         self.batch_size = batch_size
-        self.mps_inference = mps_inference
+        self.mps_inference = self.device.type == "mps" if mps_inference is None else mps_inference
 
     @property
     def device(self) -> torch.device:

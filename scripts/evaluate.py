@@ -22,7 +22,6 @@ from deformer.device import resolve_device
 from deformer.evaluate import evaluate, write_results
 from deformer.low_memory import low_memory
 from deformer.model import DeFormer, DeFormerConfig
-from deformer.mps import mps_inference
 
 
 def load_any(path: str, device: str) -> DeFormer:
@@ -43,13 +42,14 @@ def main() -> None:
     p.add_argument("--limit", type=int, default=None, help="score only the first N windows")
     p.add_argument("--low-memory", action="store_true", help="run the large layers in slices (fits 16 GB GPUs)")
     p.add_argument("--device", default="auto", help="cuda, mps, cpu or auto (default: best available)")
-    p.add_argument("--mps-inference", action="store_true", help="use the MPS inference path")
+    p.add_argument("--mps-inference", action=argparse.BooleanOptionalAction, default=None,
+                   help="use the MPS inference path (default: on for MPS models)")
     args = p.parse_args()
     eval_set, root = resolve_eval_set(load_env(), args.set)
     model = load_any(args.checkpoint, resolve_device(args.device))
-    with (low_memory(model) if args.low_memory else contextlib.nullcontext(),
-          mps_inference(model) if args.mps_inference else contextlib.nullcontext()):
-        results = evaluate(model, eval_set, root, args.workers, limit=args.limit)
+    with low_memory(model) if args.low_memory else contextlib.nullcontext():
+        results = evaluate(model, eval_set, root, args.workers, limit=args.limit,
+                           mps_inference=args.mps_inference)
     write_results(results | {"checkpoint": str(Path(args.checkpoint).resolve()), "set": str(eval_set)}, args.output)
     print({k: round(v, 2) for k, v in results["summary"].items()})
 
