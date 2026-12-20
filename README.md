@@ -118,8 +118,10 @@ pixi run prepare-stems            # --splits splits.csv to fix the train/val/tes
 pixi run separate --ckpt deformer_m.pt song.wav -o separated/
 ```
 
-The CLI uses the best available device: CUDA, else Apple MPS, else CPU. Pass `--device mps`
-(or `cuda` / `cpu`) to override it.
+ The CLI uses the best available device: CUDA, else Apple MPS, else CPU. Pass `--device mps`
+ (or `cuda` / `cpu`) to override it. On Apple MPS, separation runs under bf16 autocast
+ (fp32 where bf16 is unavailable) with a memory-bounded inference path (tiled attention and
+ one-slot-at-a-time decoding).
 
 ```python
 from deformer import Separator, load_model, read_audio, write_audio

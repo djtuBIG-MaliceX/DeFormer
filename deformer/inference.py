@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .device import release_cache, resolve_device
+from .device import resolve_device
 from .model import DeFormer, DeFormerConfig
 
 CHECKPOINT_FORMAT_VERSION = 1
@@ -76,6 +76,13 @@ class Separator:
         batch_size: windows per forward pass (memory/speed trade-off).
     """
 
+    def __new__(cls, model: DeFormer, overlap: float = 0.5, batch_size: int = 1):
+        param = next(model.parameters(), None)
+        if cls is Separator and param is not None and param.device.type == "mps":
+            from .mps import MPSSeparator
+            return super().__new__(MPSSeparator)
+        return super().__new__(cls)
+
     def __init__(self, model: DeFormer, overlap: float = 0.5, batch_size: int = 1):
         assert 0.0 <= overlap < 1.0, overlap
         self.model = model.eval()
@@ -87,6 +94,10 @@ class Separator:
     def device(self) -> torch.device:
         """Device the model weights live on."""
         return next(self.model.parameters()).device
+
+    def _forward(self, chunks: torch.Tensor) -> torch.Tensor:
+        """Run the model on one batch of windows [b, C, seg] -> [b, K, C, seg] on its device."""
+        return self.model(chunks)
 
     def _window_starts(self, n_samples: int) -> tp.List[int]:
         """Start offsets of the windows covering [0, n_samples); the last one is flush with the end."""
@@ -114,8 +125,7 @@ class Separator:
         for i in range(0, len(starts), self.batch_size):
             batch = starts[i:i + self.batch_size]
             chunks = torch.stack([wav[:, s:s + seg] for s in batch]).to(self.device)  # [b, C, seg]
-            out = self.model(chunks).float().cpu()                               # [b, K, C, seg]
-            release_cache(self.device)            # return the window's cached intermediates to the OS
+            out = self._forward(chunks).float().cpu()                            # [b, K, C, seg]
             for s, stems in zip(batch, out):
                 acc[..., s:s + seg] += stems * weight
                 norm[s:s + seg] += weight

@@ -62,7 +62,7 @@ class SeparationTrainer(Trainer):
                               num_samples, augment, seed)
 
     def train_batches(self) -> tp.Iterator[dict]:
-        """Infinite stream of this process's training micro-batches on the device."""
+        """Infinite stream of this process's training micro-batches on the GPU."""
         augment = AugmentConfig(**OmegaConf.to_container(self.cfg.data.augment))
         dataset = self._dataset("train", augment, 0, self.tcfg.seed)
         start = self.step * self.grad_accum * self.tcfg.batch_size
@@ -106,7 +106,7 @@ class SeparationTrainer(Trainer):
         """Mean SI-SDR (dB) over present, non-silent slots of a fixed validation set.
 
         Runs without autograd: in eval mode no block is activation-checkpointed, so a forward that
-        records a graph would hold every activation and push memory use to the device limit."""
+        records a graph would hold every activation and push the GPU to its memory limit."""
         # Built once: a fixed set of validation mixtures (fixed seed, no augmentation), split
         # round-robin across processes so every process scores a different part of it.
         if not hasattr(self, "_valid_loader"):

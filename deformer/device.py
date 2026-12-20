@@ -27,15 +27,3 @@ def resolve_device(device: tp.Union[str, torch.device, None] = None) -> torch.de
         return default_device()
     return torch.device(device)
 
-
-def release_cache(device: tp.Union[str, torch.device, None] = None) -> None:
-    """Return cached device memory to the OS on MPS.
-
-    Synchronises first so no command buffer still references memory being freed. The MPS caching
-    allocator holds freed blocks indefinitely and does not reuse them across differently shaped
-    intermediates, so long inference forwards otherwise reserve tens of GiB of unused pool.
-    """
-    if device is None or torch.device(device).type != "mps" or torch.compiler.is_compiling():
-        return
-    torch.mps.synchronize()
-    torch.mps.empty_cache()

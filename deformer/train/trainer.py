@@ -39,12 +39,8 @@ class Trainer:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         # Model, its DDP wrapper (gradient all-reduce) when there is more than one process, optimizer.
         self.model = self.build_model().to(self.device)
-        if dist.world_size() > 1:
-            # DDP only accepts device_ids for CUDA devices; CPU/Gloo runs omit them.
-            ids = {"device_ids": [self.device]} if self.device.type == "cuda" else {}
-            self.ddp = DistributedDataParallel(self.model, **ids)
-        else:
-            self.ddp = self.model
+        self.ddp = (DistributedDataParallel(self.model, device_ids=[self.device])
+                    if dist.world_size() > 1 else self.model)
         self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=self.tcfg.lr,
                                            betas=tuple(self.tcfg.betas), weight_decay=self.tcfg.weight_decay)
         # The global batch is fixed; gradient accumulation covers what the GPUs do not, so any GPU
