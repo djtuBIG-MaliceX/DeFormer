@@ -118,11 +118,15 @@ pixi run prepare-stems            # --splits splits.csv to fix the train/val/tes
 pixi run separate --ckpt deformer_m.pt song.wav -o separated/
 ```
 
+If the GPU runs out of memory, add `--low-memory` (`deformer.low_memory.LowMemorySeparator` in Python). It runs
+the large layers in slices and fits on 16 GB GPUs. The outputs match the default up to bf16 rounding
+(MoisesDB scores within 0.01 dB of the table above).
+
 The CLI uses the best available device: CUDA, else Apple MPS, else CPU. Pass `--device cuda`,
 `mps` or `cpu` to override it. On Apple MPS the CLI enables the inference path of
 `deformer.mps` (also `Separator(..., mps_inference=True)`): it runs under bf16 autocast (fp32 where
 bf16 is unavailable), swaps in tiled attention, decodes the slots one at a time and releases the
-MPS cache between windows.
+MPS cache between windows. It can be combined with `--low-memory`.
 
 ```python
 from deformer import Separator, load_model, read_audio, write_audio
