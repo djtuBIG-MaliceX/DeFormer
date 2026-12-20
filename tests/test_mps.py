@@ -3,7 +3,7 @@
 #
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
-"""MPS support helpers: device resolution, and the MPS wrapper's hook cleanup and output parity."""
+"""MPS inference helpers: device resolution, tiled attention and the context manager's cleanup."""
 import pytest
 import torch
 import torch.nn.functional as F
@@ -12,8 +12,27 @@ import deformer.mps as mps
 from deformer.device import default_device, resolve_device
 from deformer.inference import Separator
 from deformer.model import DeFormer, DeFormerConfig
-from deformer.model.layers import JointAttention
-from deformer.mps import MPSSeparator
+
+SMALL = dict(segment_samples=44100, dims=[4, 16, 32], slot_width=32, n_demix_layers=1)
+
+
+@pytest.fixture
+def model():
+    torch.manual_seed(0)
+    model = DeFormer(DeFormerConfig(**SMALL)).eval()
+    with torch.no_grad():
+        for p in model.parameters():          # the residual branches start at zero
+            if not p.any():
+                p.normal_(std=0.02)
+    return model
+
+
+def is_patched(model):
+    return any("forward" in vars(m) for m in model.modules())
+
+
+def is_hooked(model):
+    return any(m._forward_hooks for m in model.modules())
 
 
 def test_resolve_device():
@@ -35,21 +54,29 @@ def test_tiled_attention_matches_sdpa(monkeypatch):
     assert torch.allclose(got, expected, atol=1e-5, rtol=1e-4)
 
 
-def test_mps_wrapper_matches_separator_and_removes_hooks_on_cpu():
-    torch.manual_seed(0)
-    cfg = DeFormerConfig(segment_samples=44100, dims=[4, 16, 32], slot_width=32, n_demix_layers=1,
-                         nfft=1024, hop_size=256)
-    model = DeFormer(cfg).eval()
-    wav = torch.randn(2, 44100) * 0.1
-    plain = Separator(model)
-    wrapped = MPSSeparator(model)
-    assert isinstance(plain, Separator) and isinstance(wrapped, MPSSeparator)
-
-    expected = plain.separate_tensor(wav)
-    got = wrapped.separate_tensor(wav)
-    assert torch.allclose(got, expected, atol=1e-4, rtol=1e-4)
-    # The wrapper's temporary forward hooks, attention swap and autocast override are gone.
-    assert all(not module._forward_hooks for module in model.modules())
-    assert all(module.attention is F.scaled_dot_product_attention
-               for module in model.modules() if isinstance(module, JointAttention))
+def test_mps_context_matches_plain_forward_and_restores_on_cpu(model):
+    mix = torch.randn(2, 2, 44100) * 0.1
+    with torch.no_grad():
+        expected = model(mix)
+        with mps.mps_inference(model):
+            assert is_patched(model) and is_hooked(model)
+            out = model(mix)
+    assert not is_patched(model) and not is_hooked(model)
     assert "_body_autocast" not in model.__dict__
+    assert torch.allclose(out, expected, atol=1e-4, rtol=1e-4)
+
+
+def test_mps_context_restores_model_after_error(model):
+    with pytest.raises(AssertionError), mps.mps_inference(model):
+        model(torch.zeros(1, 2, 1000))
+    assert not is_patched(model) and not is_hooked(model)
+    assert "_body_autocast" not in model.__dict__
+
+
+def test_separator_mps_option_matches_plain_and_restores(model):
+    wav = torch.randn(2, 60000) * 0.1
+    expected = Separator(model).separate_tensor(wav)
+    out = Separator(model, mps_inference=True).separate_tensor(wav)
+    assert not is_patched(model) and not is_hooked(model)
+    assert "_body_autocast" not in model.__dict__
+    assert torch.allclose(out, expected, atol=1e-4, rtol=1e-4)

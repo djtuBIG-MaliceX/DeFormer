@@ -13,6 +13,7 @@ and last half-window exact (no fade-in/out), whatever the overlap.
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import typing as tp
 import warnings
@@ -23,6 +24,7 @@ import torch
 
 from .device import resolve_device
 from .model import DeFormer, DeFormerConfig
+from .mps import mps_inference as mps_inference_context
 
 CHECKPOINT_FORMAT_VERSION = 1
 # DeFormerConfig fields that only trade memory for compute in training (activation checkpointing):
@@ -74,30 +76,22 @@ class Separator:
         model: a DeFormer (eval mode is set here).
         overlap: fraction of a window shared with the next one, in [0, 1).
         batch_size: windows per forward pass (memory/speed trade-off).
+        mps_inference: use the MPS inference path of `deformer.mps`.
     """
 
-    def __new__(cls, model: DeFormer, overlap: float = 0.5, batch_size: int = 1):
-        param = next(model.parameters(), None)
-        if cls is Separator and param is not None and param.device.type == "mps":
-            from .mps import MPSSeparator
-            return super().__new__(MPSSeparator)
-        return super().__new__(cls)
-
-    def __init__(self, model: DeFormer, overlap: float = 0.5, batch_size: int = 1):
+    def __init__(self, model: DeFormer, overlap: float = 0.5, batch_size: int = 1,
+                 mps_inference: bool = False):
         assert 0.0 <= overlap < 1.0, overlap
         self.model = model.eval()
         self.cfg = model.cfg
         self.overlap = overlap
         self.batch_size = batch_size
+        self.mps_inference = mps_inference
 
     @property
     def device(self) -> torch.device:
         """Device the model weights live on."""
         return next(self.model.parameters()).device
-
-    def _forward(self, chunks: torch.Tensor) -> torch.Tensor:
-        """Run the model on one batch of windows [b, C, seg] -> [b, K, C, seg] on its device."""
-        return self.model(chunks)
 
     def _window_starts(self, n_samples: int) -> tp.List[int]:
         """Start offsets of the windows covering [0, n_samples); the last one is flush with the end."""
@@ -122,13 +116,15 @@ class Separator:
         acc = torch.zeros(len(self.cfg.sources), wav.shape[0], wav.shape[-1])  # weighted sum of stems
         norm = torch.zeros(wav.shape[-1])                                      # sum of weights per sample
         # Separate the windows `batch_size` at a time and accumulate their weighted outputs.
-        for i in range(0, len(starts), self.batch_size):
-            batch = starts[i:i + self.batch_size]
-            chunks = torch.stack([wav[:, s:s + seg] for s in batch]).to(self.device)  # [b, C, seg]
-            out = self._forward(chunks).float().cpu()                            # [b, K, C, seg]
-            for s, stems in zip(batch, out):
-                acc[..., s:s + seg] += stems * weight
-                norm[s:s + seg] += weight
+        context = mps_inference_context(self.model) if self.mps_inference else contextlib.nullcontext()
+        with context:
+            for i in range(0, len(starts), self.batch_size):
+                batch = starts[i:i + self.batch_size]
+                chunks = torch.stack([wav[:, s:s + seg] for s in batch]).to(self.device)  # [b, C, seg]
+                out = self.model(chunks).float().cpu()                              # [b, K, C, seg]
+                for s, stems in zip(batch, out):
+                    acc[..., s:s + seg] += stems * weight
+                    norm[s:s + seg] += weight
         # Dividing by the realised weight sum makes the result exact for any overlap; drop the padding.
         return (acc / norm.clamp_min(1e-8))[..., :n]
 

@@ -35,7 +35,9 @@ def parse_args(argv=None) -> argparse.Namespace:
 def main(argv=None) -> None:
     """Load the model once and separate every input file."""
     args = parse_args(argv)
-    separator = Separator(load_model(args.ckpt, resolve_device(args.device)), args.overlap, args.batch_size)
+    device = resolve_device(args.device)
+    separator = Separator(load_model(args.ckpt, device), args.overlap, args.batch_size,
+                          mps_inference=device.type == "mps")
     stems = args.stems.split(",") if args.stems else None
     subtype = "FLOAT" if args.format == "wav" else "PCM_24"
     for path in args.inputs:

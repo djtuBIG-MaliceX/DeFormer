@@ -118,10 +118,11 @@ pixi run prepare-stems            # --splits splits.csv to fix the train/val/tes
 pixi run separate --ckpt deformer_m.pt song.wav -o separated/
 ```
 
- The CLI uses the best available device: CUDA, else Apple MPS, else CPU. Pass `--device mps`
- (or `cuda` / `cpu`) to override it. On Apple MPS, separation runs under bf16 autocast
- (fp32 where bf16 is unavailable) with a memory-bounded inference path (tiled attention and
- one-slot-at-a-time decoding).
+The CLI uses the best available device: CUDA, else Apple MPS, else CPU. Pass `--device cuda`,
+`mps` or `cpu` to override it. On Apple MPS the CLI enables the inference path of
+`deformer.mps` (also `Separator(..., mps_inference=True)`): it runs under bf16 autocast (fp32 where
+bf16 is unavailable), swaps in tiled attention, decodes the slots one at a time and releases the
+MPS cache between windows.
 
 ```python
 from deformer import Separator, load_model, read_audio, write_audio
@@ -157,8 +158,10 @@ pixi run evaluate --checkpoint deformer_m.pt --set moisesdb_test_windows --outpu
 ```
 
 `moisesdb_test_windows` is the MoisesDB test set used for the table above (shipped in
-`assets/moisesdb/`; the audio comes from `moisesdb_root`). The scores above were measured in an
-environment created with `pixi install --frozen` from the committed `pixi.lock`, on:
+`assets/moisesdb/`; the audio comes from `moisesdb_root`). `--device` selects the device (default:
+`auto`, best available); on Apple MPS, add `--mps-inference` to enable the MPS inference path. The
+scores above were measured in an environment created with `pixi install --frozen` from the committed
+`pixi.lock`, on:
 
 | | |
 |---|---|

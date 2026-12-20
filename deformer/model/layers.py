@@ -100,9 +100,6 @@ class JointAttention(nn.Module):
         zero_init: zero the output projection so the residual branch starts at 0.
     """
 
-    # Attention kernel; an instance attribute can override it (MPS inference swaps in its tiled path).
-    attention = staticmethod(F.scaled_dot_product_attention)
-
     def __init__(self, dim: int, num_heads: tp.Optional[int] = None, zero_init: bool = False):
         super().__init__()
         self.num_heads = num_heads or pick_num_heads(dim)
@@ -123,7 +120,7 @@ class JointAttention(nn.Module):
         cos, sin = self.rope(ids)
         q = self.rope.rotate(self.q_norm(q), cos, sin)
         k = self.rope.rotate(self.k_norm(k), cos, sin)
-        o = self.attention(q, k, v)                            # [B, H, L, head_dim]
+        o = F.scaled_dot_product_attention(q, k, v)            # [B, H, L, head_dim]
         return self.out(o.transpose(1, 2).reshape(B, L, C))
 
 
