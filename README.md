@@ -123,7 +123,7 @@ the large layers in slices and fits on 16 GB GPUs. The outputs match the default
 (MoisesDB scores within 0.01 dB of the table above).
 
 On Apple Silicon, `--device mps` enables the MPS inference path (`--no-mps-inference` disables it; it can be
-combined with `--low-memory`). In Python, use `deformer.mps.MPSSeparator`.
+combined with `--low-memory`).
 
 ```python
 from deformer import Separator, load_model, read_audio, write_audio
