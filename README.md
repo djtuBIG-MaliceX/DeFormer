@@ -159,10 +159,8 @@ pixi run evaluate --checkpoint deformer_m.pt --set moisesdb_test_windows --outpu
 ```
 
 `moisesdb_test_windows` is the MoisesDB test set used for the table above (shipped in
-`assets/moisesdb/`; the audio comes from `moisesdb_root`). `--device` selects the device (default:
-`auto`); the MPS inference path is on for MPS devices (`--no-mps-inference` disables it). The scores
-above were measured in an environment created with `pixi install --frozen` from the committed
-`pixi.lock`, on:
+`assets/moisesdb/`; the audio comes from `moisesdb_root`). The scores above were measured in an
+environment created with `pixi install --frozen` from the committed `pixi.lock`, on:
 
 | | |
 |---|---|
