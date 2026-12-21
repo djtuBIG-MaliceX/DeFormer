@@ -21,7 +21,7 @@ from deformer.config import load_env, resolve_eval_set
 from deformer.evaluate import evaluate, write_results
 from deformer.model import DeFormer, DeFormerConfig
 from deformer.separators import add_separator_args, build_separator
-from deformer.utils.device import resolve_device
+from deformer.utils import resolve_device
 
 
 def load_any(path: str, device: tp.Union[str, torch.device]) -> DeFormer:

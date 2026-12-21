@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .inference import load_model, read_audio, write_audio
 from .separators import add_separator_args, build_separator
-from .utils.device import resolve_device
+from .utils import resolve_device
 
 
 def parse_args(argv=None) -> argparse.Namespace:

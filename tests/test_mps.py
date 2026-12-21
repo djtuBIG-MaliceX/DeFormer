@@ -10,8 +10,8 @@ import torch.nn.functional as F
 
 import deformer.mps as mps
 from deformer.inference import Separator
-from deformer.utils.device import default_device, resolve_device
 from deformer.model import DeFormer, DeFormerConfig
+from deformer.utils import default_device, resolve_device
 
 SMALL = dict(segment_samples=44100, dims=[4, 16, 32], slot_width=32, n_demix_layers=1)
 

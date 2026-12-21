@@ -24,7 +24,7 @@ from .inference import Separator
 from .low_memory import LowMemorySeparator
 from .model import DeFormer
 from .mps import MPSSeparator, MPSLowMemorySeparator
-from .utils.device import resolve_device
+from .utils import resolve_device
 
 SEPARATORS: tp.Dict[str, tp.Type[Separator]] = {
     "default": Separator,
