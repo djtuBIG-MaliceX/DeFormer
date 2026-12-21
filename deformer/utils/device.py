@@ -26,4 +26,3 @@ def resolve_device(device: tp.Union[str, torch.device, None] = None) -> torch.de
     if device is None or str(device) == "auto":
         return default_device()
     return torch.device(device)
-

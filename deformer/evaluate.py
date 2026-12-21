@@ -57,14 +57,18 @@ def summarize(pairs: tp.List[dict], slots: tp.Sequence[str]) -> tp.Dict[str, flo
 
 @torch.no_grad()
 def evaluate(model: DeFormer, eval_set: str, root: str, workers: int = 16, max_tir_db: float = 20.0,
-             limit: tp.Optional[int] = None, batch_size: int = 1,
-             mps_inference: tp.Optional[bool] = None) -> dict:
-    """Score a model on a window set; returns {"summary": {...}, "pairs": [...]}."""
+             limit: tp.Optional[int] = None, batch_size: int = 1, separator: tp.Optional[Separator] = None) -> dict:
+    """Score a model on a window set; returns {"summary": {...}, "pairs": [...]}.
+
+    `separator` (for example from `deformer.separators.build_separator`) runs the model; by default a
+    `Separator` with overlap 0.5 and `batch_size` windows per forward pass.
+    """
     cfg = model.cfg
     dataset = EvalWindows(eval_set, root, cfg.sources, cfg.sample_rate)
     if limit:
         dataset.items = dataset.items[:limit]
-    separator = Separator(model, overlap=0.5, batch_size=batch_size, mps_inference=mps_inference)
+    if separator is None:
+        separator = Separator(model, overlap=0.5, batch_size=batch_size)
     loader = DataLoader(dataset, batch_size=None, num_workers=min(8, workers), prefetch_factor=4,
                         multiprocessing_context="spawn")
     pairs, futures = [], []

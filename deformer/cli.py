@@ -14,9 +14,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from .device import resolve_device
-from .inference import Separator, load_model, read_audio, write_audio
-from .low_memory import LowMemorySeparator
+from .inference import load_model, read_audio, write_audio
+from .separators import add_separator_args, build_separator
+from .utils.device import resolve_device
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -28,9 +28,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--stems", default=None, help="comma-separated subset of slots to write")
     p.add_argument("--overlap", type=float, default=0.5, help="window overlap fraction in [0, 1)")
     p.add_argument("--batch-size", type=int, default=1, help="windows per forward pass (memory grows ~linearly)")
-    p.add_argument("--low-memory", action="store_true", help="run the large layers in slices (fits 16 GB GPUs)")
     p.add_argument("--device", default="auto", help="cuda, mps, cpu or auto (default: best available)")
     p.add_argument("--format", default="wav", choices=["wav", "flac"], help="output container")
+    add_separator_args(p)
     return p.parse_args(argv)
 
 
@@ -38,9 +38,7 @@ def main(argv=None) -> None:
     """Load the model once and separate every input file."""
     args = parse_args(argv)
     device = resolve_device(args.device)
-    separator_cls = LowMemorySeparator if args.low_memory else Separator
-    separator = separator_cls(load_model(args.ckpt, device), args.overlap, args.batch_size,
-                              mps_inference=device.type == "mps")
+    separator = build_separator(args, load_model(args.ckpt, device))
     stems = args.stems.split(",") if args.stems else None
     subtype = "FLOAT" if args.format == "wav" else "PCM_24"
     for path in args.inputs:

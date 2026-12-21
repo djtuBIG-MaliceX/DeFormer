@@ -13,7 +13,6 @@ and last half-window exact (no fade-in/out), whatever the overlap.
 """
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import typing as tp
 import warnings
@@ -22,9 +21,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .device import resolve_device
 from .model import DeFormer, DeFormerConfig
-from .mps import mps_inference as mps_inference_context
 
 CHECKPOINT_FORMAT_VERSION = 1
 # DeFormerConfig fields that only trade memory for compute in training (activation checkpointing):
@@ -56,7 +53,7 @@ def export_checkpoint(model: DeFormer, path: tp.Union[str, Path], dtype: torch.d
 
 
 def load_model(checkpoint: tp.Union[str, Path], device: tp.Union[str, torch.device] = "cpu") -> DeFormer:
-    """Build a DeFormer from a release checkpoint (local path or http(s) URL); `device="auto"` picks the best available."""
+    """Build a DeFormer from a release checkpoint (local path or http(s) URL)."""
     checkpoint = str(checkpoint)
     if checkpoint.startswith(("http://", "https://")):
         state = torch.hub.load_state_dict_from_url(checkpoint, map_location="cpu", weights_only=True)
@@ -66,7 +63,7 @@ def load_model(checkpoint: tp.Union[str, Path], device: tp.Union[str, torch.devi
         raise ValueError("checkpoint is newer than this package; upgrade `deformer`")
     model = DeFormer(DeFormerConfig(**state["config"]))
     model.load_state_dict({k: v.float() for k, v in state["model"].items()})
-    return model.eval().to(resolve_device(device))
+    return model.eval().to(device)
 
 
 class Separator:
@@ -76,17 +73,14 @@ class Separator:
         model: a DeFormer (eval mode is set here).
         overlap: fraction of a window shared with the next one, in [0, 1).
         batch_size: windows per forward pass (memory/speed trade-off).
-        mps_inference: use the MPS inference path of `deformer.mps`; None enables it on MPS models.
     """
 
-    def __init__(self, model: DeFormer, overlap: float = 0.5, batch_size: int = 1,
-                 mps_inference: tp.Optional[bool] = None):
+    def __init__(self, model: DeFormer, overlap: float = 0.5, batch_size: int = 1):
         assert 0.0 <= overlap < 1.0, overlap
         self.model = model.eval()
         self.cfg = model.cfg
         self.overlap = overlap
         self.batch_size = batch_size
-        self.mps_inference = self.device.type == "mps" if mps_inference is None else mps_inference
 
     @property
     def device(self) -> torch.device:
@@ -116,15 +110,13 @@ class Separator:
         acc = torch.zeros(len(self.cfg.sources), wav.shape[0], wav.shape[-1])  # weighted sum of stems
         norm = torch.zeros(wav.shape[-1])                                      # sum of weights per sample
         # Separate the windows `batch_size` at a time and accumulate their weighted outputs.
-        context = mps_inference_context(self.model) if self.mps_inference else contextlib.nullcontext()
-        with context:
-            for i in range(0, len(starts), self.batch_size):
-                batch = starts[i:i + self.batch_size]
-                chunks = torch.stack([wav[:, s:s + seg] for s in batch]).to(self.device)  # [b, C, seg]
-                out = self.model(chunks).float().cpu()                              # [b, K, C, seg]
-                for s, stems in zip(batch, out):
-                    acc[..., s:s + seg] += stems * weight
-                    norm[s:s + seg] += weight
+        for i in range(0, len(starts), self.batch_size):
+            batch = starts[i:i + self.batch_size]
+            chunks = torch.stack([wav[:, s:s + seg] for s in batch]).to(self.device)  # [b, C, seg]
+            out = self.model(chunks).float().cpu()                               # [b, K, C, seg]
+            for s, stems in zip(batch, out):
+                acc[..., s:s + seg] += stems * weight
+                norm[s:s + seg] += weight
         # Dividing by the realised weight sum makes the result exact for any overlap; drop the padding.
         return (acc / norm.clamp_min(1e-8))[..., :n]
 

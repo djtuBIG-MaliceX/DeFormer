@@ -12,19 +12,19 @@ or a path to a set JSON (audio under `data_root`).
 `--checkpoint` accepts a release checkpoint or a training checkpoint (best.pt / checkpoint.pt).
 """
 import argparse
-import contextlib
+import typing as tp
 from pathlib import Path
 
 import torch
 
 from deformer.config import load_env, resolve_eval_set
-from deformer.device import resolve_device
 from deformer.evaluate import evaluate, write_results
-from deformer.low_memory import low_memory
 from deformer.model import DeFormer, DeFormerConfig
+from deformer.separators import add_separator_args, build_separator
+from deformer.utils.device import resolve_device
 
 
-def load_any(path: str, device: str) -> DeFormer:
+def load_any(path: str, device: tp.Union[str, torch.device]) -> DeFormer:
     """Load a release checkpoint, or the model of a training checkpoint."""
     state = torch.load(path, map_location="cpu", weights_only=False)
     config = state["config"] if "format_version" in state else state["config"]["model"]
@@ -34,22 +34,19 @@ def load_any(path: str, device: str) -> DeFormer:
 
 
 def main() -> None:
+    """Evaluate one checkpoint and write the results JSON."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--checkpoint", required=True)
     p.add_argument("--set", default="moisesdb_test_windows")
     p.add_argument("--output", required=True)
     p.add_argument("--workers", type=int, default=32, help="CPU processes for cSDR")
     p.add_argument("--limit", type=int, default=None, help="score only the first N windows")
-    p.add_argument("--low-memory", action="store_true", help="run the large layers in slices (fits 16 GB GPUs)")
     p.add_argument("--device", default="auto", help="cuda, mps, cpu or auto (default: best available)")
-    p.add_argument("--mps-inference", action=argparse.BooleanOptionalAction, default=None,
-                   help="use the MPS inference path (default: on for MPS models)")
+    add_separator_args(p)
     args = p.parse_args()
     eval_set, root = resolve_eval_set(load_env(), args.set)
     model = load_any(args.checkpoint, resolve_device(args.device))
-    with low_memory(model) if args.low_memory else contextlib.nullcontext():
-        results = evaluate(model, eval_set, root, args.workers, limit=args.limit,
-                           mps_inference=args.mps_inference)
+    results = evaluate(model, eval_set, root, args.workers, limit=args.limit, separator=build_separator(args, model))
     write_results(results | {"checkpoint": str(Path(args.checkpoint).resolve()), "set": str(eval_set)}, args.output)
     print({k: round(v, 2) for k, v in results["summary"].items()})
 

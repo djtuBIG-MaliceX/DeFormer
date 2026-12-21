@@ -122,16 +122,13 @@ If the GPU runs out of memory, add `--low-memory` (`deformer.low_memory.LowMemor
 the large layers in slices and fits on 16 GB GPUs. The outputs match the default up to bf16 rounding
 (MoisesDB scores within 0.01 dB of the table above).
 
-The CLI uses the best available device: CUDA, else Apple MPS, else CPU. Pass `--device cuda`,
-`mps` or `cpu` to override it. On Apple MPS the inference path of `deformer.mps` is enabled by
-default (also by `Separator(...)`; pass `mps_inference=False` to turn it off): it runs under bf16
-autocast (fp32 where bf16 is unavailable), swaps in tiled attention, decodes the slots one at a time
-and releases the MPS cache between windows. It can be combined with `--low-memory`.
+On Apple Silicon, `--device mps` enables the MPS inference path (`--no-mps-inference` disables it; it can be
+combined with `--low-memory`). In Python, use `deformer.mps.MPSSeparator`.
 
 ```python
 from deformer import Separator, load_model, read_audio, write_audio
 
-separator = Separator(load_model("deformer_m.pt", device="auto"))   # CUDA > MPS > CPU
+separator = Separator(load_model("deformer_m.pt", device="cuda"))
 wav, sr = read_audio("song.wav")
 for name, stem in separator.separate(wav, sr).items():
     write_audio(f"separated/{name}.wav", stem, sr)
@@ -163,9 +160,9 @@ pixi run evaluate --checkpoint deformer_m.pt --set moisesdb_test_windows --outpu
 
 `moisesdb_test_windows` is the MoisesDB test set used for the table above (shipped in
 `assets/moisesdb/`; the audio comes from `moisesdb_root`). `--device` selects the device (default:
-`auto`, best available); on Apple MPS the MPS inference path is on by default (`--no-mps-inference`
-turns it off). The scores above were measured in an environment created with `pixi install --frozen`
-from the committed `pixi.lock`, on:
+`auto`); the MPS inference path is on for MPS devices (`--no-mps-inference` disables it). The scores
+above were measured in an environment created with `pixi install --frozen` from the committed
+`pixi.lock`, on:
 
 | | |
 |---|---|

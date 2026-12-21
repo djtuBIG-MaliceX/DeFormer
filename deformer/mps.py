@@ -23,6 +23,8 @@ import typing as tp
 import torch
 import torch.nn.functional as F
 
+from .inference import Separator
+from .low_memory import LowMemorySeparator
 from .model import DeFormer
 from .model.blocks import JointFusionLayer, PerSlotReadout, ResidualAttention, ResidualMLP
 from .model.layers import JointAttention
@@ -149,3 +151,16 @@ def mps_inference(model: DeFormer) -> tp.Iterator[DeFormer]:
             model._body_autocast = previous_autocast
         else:
             model.__dict__.pop("_body_autocast", None)
+
+
+class MPSSeparator(Separator):
+    """`Separator` for Apple MPS: runs `separate_tensor` inside `mps_inference`."""
+
+    def separate_tensor(self, wav: torch.Tensor) -> torch.Tensor:
+        """[C, N] at the model rate -> [K, C, N] (on CPU), under `mps_inference`."""
+        with mps_inference(self.model):
+            return super().separate_tensor(wav)
+
+
+class MPSLowMemorySeparator(MPSSeparator, LowMemorySeparator):
+    """`Separator` combining the MPS inference path with sliced low-memory inference."""

@@ -9,8 +9,8 @@ import torch
 import torch.nn.functional as F
 
 import deformer.mps as mps
-from deformer.device import default_device, resolve_device
 from deformer.inference import Separator
+from deformer.utils.device import default_device, resolve_device
 from deformer.model import DeFormer, DeFormerConfig
 
 SMALL = dict(segment_samples=44100, dims=[4, 16, 32], slot_width=32, n_demix_layers=1)
@@ -73,10 +73,19 @@ def test_mps_context_restores_model_after_error(model):
     assert "_body_autocast" not in model.__dict__
 
 
-def test_separator_mps_option_matches_plain_and_restores(model):
+def test_mps_separator_matches_plain_and_restores(model):
     wav = torch.randn(2, 60000) * 0.1
     expected = Separator(model).separate_tensor(wav)
-    out = Separator(model, mps_inference=True).separate_tensor(wav)
+    out = mps.MPSSeparator(model).separate_tensor(wav)
+    assert not is_patched(model) and not is_hooked(model)
+    assert "_body_autocast" not in model.__dict__
+    assert torch.allclose(out, expected, atol=1e-4, rtol=1e-4)
+
+
+def test_mps_low_memory_separator_matches_plain_and_restores(model):
+    wav = torch.randn(2, 60000) * 0.1
+    expected = Separator(model).separate_tensor(wav)
+    out = mps.MPSLowMemorySeparator(model).separate_tensor(wav)
     assert not is_patched(model) and not is_hooked(model)
     assert "_body_autocast" not in model.__dict__
     assert torch.allclose(out, expected, atol=1e-4, rtol=1e-4)
